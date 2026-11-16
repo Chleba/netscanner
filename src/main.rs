@@ -10,6 +10,7 @@ pub mod components;
 pub mod config;
 pub mod enums;
 pub mod layout;
+pub mod mdns;
 pub mod mode;
 pub mod scan_core;
 pub mod tui;
