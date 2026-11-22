@@ -10,16 +10,13 @@ use ratatui::style::Stylize;
 use core::str;
 use port_desc::{PortDescription, TransportProtocol};
 use ratatui::{prelude::*, widgets::*};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr};
 use std::{string, time::Duration};
-use tokio::{
-    net::TcpStream,
-    sync::mpsc::{self, UnboundedSender},
-    task::{self, JoinHandle},
-};
+use tokio::sync::mpsc::UnboundedSender;
 
 use super::Component;
 use crate::enums::COMMON_PORTS;
+use crate::scan_core::ports::{POOL_SIZE, scan_tcp_ports};
 use crate::{
     action::Action,
     config::DEFAULT_BORDER_STYLE,
@@ -27,8 +24,6 @@ use crate::{
     layout::get_vertical_layout,
     tui::Frame,
 };
-
-static POOL_SIZE: usize = 64;
 const SPINNER_SYMBOLS: [&str; 6] = ["⠷", "⠯", "⠟", "⠻", "⠽", "⠾"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -182,25 +177,16 @@ impl Ports {
 
         let tx = self.action_tx.clone().unwrap();
         let ip: IpAddr = self.ip_ports[index].ip.parse().unwrap();
-        let ports_box = Box::new(COMMON_PORTS.iter());
+        let ports = COMMON_PORTS.to_vec();
 
-        let h = tokio::spawn(async move {
-            let ports = stream::iter(ports_box);
-            ports
-                .for_each_concurrent(POOL_SIZE, |port| {
-                    Self::scan(tx.clone(), index, ip, port.to_owned(), 2)
-                })
-                .await;
-            tx.send(Action::PortScanDone(index)).unwrap();
+        tokio::spawn(async move {
+            let open_ports =
+                scan_tcp_ports(ip, &ports, POOL_SIZE, Duration::from_secs(2), None).await;
+            for port in open_ports {
+                let _ = tx.send(Action::PortScan(index, port));
+            }
+            let _ = tx.send(Action::PortScanDone(index));
         });
-    }
-
-    async fn scan(tx: UnboundedSender<Action>, index: usize, ip: IpAddr, port: u16, timeout: u64) {
-        let timeout = Duration::from_secs(2);
-        let soc_addr = SocketAddr::new(ip, port);
-        if let Ok(Ok(_)) = tokio::time::timeout(timeout, TcpStream::connect(&soc_addr)).await {
-            tx.send(Action::PortScan(index, port)).unwrap();
-        }
     }
 
     fn scan_selected(&mut self) {

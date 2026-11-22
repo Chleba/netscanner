@@ -1,13 +1,42 @@
 .\" Manpage for netscanner.
-.TH man 1 "20 January 2026" "1.1" "netscanner man page"
+.TH man 1 "20 January 2026" "1.2" "netscanner man page"
 .SH NAME
 netscanner \- view and scan connected networks
 .SH SYNOPSIS
 .B netscanner
 [\fIOPTION\fR]...
+.br
+.B netscanner
+\fICOMMAND\fR [\fIARGS\fR] [\fIOPTION\fR]...
 .SH DESCRIPTION
 .B netscanner
 is a terminal network scanner & diagnostic tool with modern TUI.
+Run without a command to start the interactive TUI, or with one of the
+commands below for one-shot, scriptable scans (see also the full help
+output of \fBnetscanner help \fICOMMAND\fR).
+.SH COMMANDS
+.TP
+.B scan \fITARGET\fR
+Discover live hosts on a network (ICMP ping sweep + ARP + reverse DNS +
+vendor lookup). TARGET is a CIDR range (192.168.1.0/24) or a single IP.
+Options: \fB\-i\fR, \fB\-\-interface\fR \fINAME\fR, \fB\-T\fR,
+\fB\-\-timeout\fR \fISECONDS\fR, \fB\-\-json\fR.
+.TP
+.B wifi
+Scan for nearby WiFi networks. Options: \fB\-\-json\fR.
+.TP
+.B ports \fITARGET\fR
+TCP connect\-scan a host for open ports (common ports by default).
+Options: \fB\-p\fR, \fB\-\-ports\fR \fISPEC\fR (e.g. 22,80,8000\-8100),
+\fB\-\-timeout\fR \fISECONDS\fR, \fB\-\-json\fR.
+.TP
+.B interfaces
+List network interfaces. Options: \fB\-\-json\fR.
+.TP
+With \fB\-\-json\fR every command prints a stable, schema\-versioned JSON
+envelope (fields: schema_version, command, timestamp, duration_ms, error,
+data) designed for scripts and LLM agents. Exit codes: 0 success, 1 scan
+error, 2 usage error.
 .SH OPTIONS
 .TP
 .BR \-t ", " \-\-tick\-rate " " \fIFLOAT\fR

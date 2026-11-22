@@ -13,6 +13,7 @@ use crate::{
     config::DEFAULT_BORDER_STYLE,
     layout::{get_horizontal_layout, get_vertical_layout},
     mode::Mode,
+    scan_core::wifi::scan_wifi,
     tui::Frame,
 };
 
@@ -158,34 +159,22 @@ impl WifiScan {
 
     pub fn scan(&mut self) {
         let tx = self.action_tx.clone().unwrap();
-        // tokio_wifiscanner::scan() is async (uses tokio::process::Command internally),
-        // so we spawn it as an independent task. The key fix is that it runs independently
-        // and doesn't block the main event loop's action processing.
+        // -- scan_wifi() is async and runs independently, so it doesn't block
+        // the main event loop's action processing.
         tokio::spawn(async move {
-            let networks = tokio_wifiscanner::scan().await;
-            match networks {
-                Ok(nets) => {
+            match scan_wifi().await {
+                Ok(entries) => {
                     let mut wifi_nets: Vec<WifiInfo> = Vec::new();
                     let now = Local::now();
-                    for w in nets {
-                        if let Some(n) = wifi_nets.iter_mut().find(|item| item.ssid == w.ssid) {
-                            let signal: f32 = w.signal_level.parse().unwrap_or(-100.00);
-                            if n.signal < signal {
-                                n.signal = signal;
-                                n.mac = w.mac;
-                                let channel = w.channel.parse::<u8>().unwrap_or(0);
-                                n.channel = channel;
-                            }
-                        } else {
-                            wifi_nets.push(WifiInfo {
-                                time: now,
-                                ssid: w.ssid,
-                                channel: w.channel.parse::<u8>().unwrap_or(0),
-                                signal: w.signal_level.parse::<f32>().unwrap_or(-100.00),
-                                mac: w.mac,
-                                color: COLORS_NAMES[wifi_nets.len() % COLORS_NAMES.len()],
-                            });
-                        }
+                    for w in entries {
+                        wifi_nets.push(WifiInfo {
+                            time: now,
+                            ssid: w.ssid,
+                            channel: w.channel,
+                            signal: w.signal,
+                            mac: w.mac,
+                            color: COLORS_NAMES[wifi_nets.len() % COLORS_NAMES.len()],
+                        });
                     }
 
                     let _ = tx.send(Action::Scan(wifi_nets));

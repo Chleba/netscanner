@@ -5,7 +5,9 @@
 pub mod action;
 pub mod app;
 pub mod cli;
+pub mod cli_output;
 pub mod components;
+pub mod scan_core;
 pub mod config;
 pub mod mode;
 pub mod tui;
@@ -29,6 +31,13 @@ async fn tokio_main() -> Result<()> {
   initialize_panic_handler()?;
 
   let args = Cli::parse();
+
+  // -- one-shot CLI subcommands print to stdout and exit; no subcommand starts the TUI
+  if let Some(command) = args.command {
+    cli::run(command).await?;
+    return Ok(());
+  }
+
   let mut app = App::new(args.tick_rate, args.frame_rate)?;
   app.run().await?;
 

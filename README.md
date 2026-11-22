@@ -33,6 +33,41 @@
 **TODO:**
 - [ ] ipv6 scanning & dumping
 
+## CLI usage
+
+Besides the interactive TUI, `netscanner` has one-shot CLI subcommands that print results to stdout — usable in scripts and easy to consume for LLM agents (add `--json` for stable, schema-versioned machine output).
+
+```
+netscanner                          # no subcommand: start the interactive TUI
+netscanner interfaces [--json]      # list network interfaces
+netscanner scan 192.168.1.0/24      # host discovery: ping + ARP + DNS + vendor
+netscanner scan 192.168.1.1 --json  # single IP, machine-readable output
+netscanner wifi [--json]            # one-shot WiFi scan
+netscanner ports 192.168.1.1        # TCP connect-scan (common ports)
+netscanner ports 192.168.1.1 --ports 22,80,443,8000-8100
+```
+
+Useful flags: `--interface <name>` (scan on a specific interface), `--timeout <seconds>`, `--json`.
+
+Sample JSON output:
+
+```json
+{
+  "schema_version": 1,
+  "command": "scan",
+  "timestamp": "2026-11-22T19:46:10.753457398+01:00",
+  "duration_ms": 421,
+  "error": null,
+  "data": [
+    { "ip": "192.168.1.1", "mac": "70:70:fc:07:85:c2", "hostname": "router.local", "vendor": "ASUSTek" }
+  ]
+}
+```
+
+Exit codes: `0` success, `1` scan error (with the `error` field set in JSON mode), `2` usage error.
+
+The same scanning engine powers both the TUI and the CLI (`src/scan_core/`), so results are consistent between the two.
+
 ## *Notes*:
 - Must be run with root privileges. 
 - After `cargo install` You may try to change binary file chown & chmod

@@ -2,30 +2,18 @@ use cidr::Ipv4Cidr;
 use color_eyre::eyre::Result;
 use color_eyre::owo_colors::OwoColorize;
 use dns_lookup::lookup_addr;
-use futures::future::join_all;
 
-use pnet::datalink::{Channel, NetworkInterface};
-use pnet::packet::{
-    MutablePacket, Packet,
-    arp::{ArpHardwareTypes, ArpOperations, ArpPacket, MutableArpPacket},
-    ethernet::{EtherTypes, MutableEthernetPacket},
-};
+use pnet::datalink::NetworkInterface;
 use pnet::util::MacAddr;
-use tokio::sync::Semaphore;
 
 use core::str;
 use ratatui::layout::Position;
 use ratatui::{prelude::*, widgets::*};
-use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 use std::string;
-use std::sync::Arc;
 use std::time::Duration;
-use surge_ping::{Client, Config, ICMP, IcmpPacket, PingIdentifier, PingSequence};
-use tokio::{
-    sync::mpsc::{self, UnboundedSender},
-    task::{self, JoinHandle},
-};
+use tokio::sync::mpsc::{self, UnboundedSender};
+use tokio::task::JoinHandle;
 
 use super::Component;
 use crate::{
@@ -35,27 +23,11 @@ use crate::{
     enums::TabsEnum,
     layout::get_vertical_layout,
     mode::Mode,
+    scan_core::discovery::{PingEvent, load_oui, ping_sweep, read_arp_cache, send_arp_request},
     tui::Frame,
     utils::{count_ipv4_net_length, get_ips4_from_cidr},
 };
 use mac_oui::Oui;
-use rand::random;
-
-/// Extension trait to load OUI database from a CSV string (for embedded/fresh DB)
-pub trait OuiExt {
-    fn from_csv_str(csv_text: &str) -> Result<Oui, String>;
-}
-
-impl OuiExt for Oui {
-    fn from_csv_str(csv_text: &str) -> Result<Oui, String> {
-        // Write CSV to temp file and load via from_csv_file
-        let tmp_path = format!("/tmp/netscanner_oui_{}.csv", std::process::id());
-        std::fs::write(&tmp_path, csv_text).map_err(|e| e.to_string())?;
-        let result = Self::from_csv_file(&tmp_path);
-        let _ = std::fs::remove_file(&tmp_path);
-        result
-    }
-}
 use ratatui::crossterm::event::Event;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use tui_input::Input;
@@ -148,63 +120,6 @@ impl Discovery {
         self.ip_num = 0;
     }
 
-    /// Send an ARP request for the given target IP.
-    /// This is a blocking I/O operation, so it must be called from a blocking thread.
-    fn send_arp_blocking(
-        active_interface: &NetworkInterface,
-        target_ip: Ipv4Addr,
-        tx: &UnboundedSender<Action>,
-    ) {
-        if let Some(active_interface_mac) = active_interface.mac {
-            let ipv4 = active_interface.ips.iter().find(|f| f.is_ipv4()).unwrap();
-            let source_ip: Ipv4Addr = ipv4.ip().to_string().parse().unwrap();
-
-            let (mut sender, _) =
-                match pnet::datalink::channel(active_interface, Default::default()) {
-                    Ok(Channel::Ethernet(tx, rx)) => (tx, rx),
-                    Ok(_) => {
-                        let _ = tx.send(Action::Error(
-                            "Unknown or unsupported channel type".into(),
-                        ));
-                        return;
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Action::Error(format!(
-                            "Unable to create datalink channel: {e}"
-                        )));
-                        return;
-                    }
-                };
-
-            let mut ethernet_buffer = [0u8; 42];
-            let mut ethernet_packet = MutableEthernetPacket::new(&mut ethernet_buffer).unwrap();
-
-            ethernet_packet.set_destination(MacAddr::broadcast());
-            ethernet_packet.set_source(active_interface_mac);
-            ethernet_packet.set_ethertype(EtherTypes::Arp);
-
-            let mut arp_buffer = [0u8; 28];
-            let mut arp_packet = MutableArpPacket::new(&mut arp_buffer).unwrap();
-
-            arp_packet.set_hardware_type(ArpHardwareTypes::Ethernet);
-            arp_packet.set_protocol_type(EtherTypes::Ipv4);
-            arp_packet.set_hw_addr_len(6);
-            arp_packet.set_proto_addr_len(4);
-            arp_packet.set_operation(ArpOperations::Request);
-            arp_packet.set_sender_hw_addr(active_interface_mac);
-            arp_packet.set_sender_proto_addr(source_ip);
-            arp_packet.set_target_hw_addr(MacAddr::zero());
-            arp_packet.set_target_proto_addr(target_ip);
-
-            ethernet_packet.set_payload(arp_packet.packet_mut());
-
-            let _ = sender
-                .send_to(ethernet_packet.packet(), None)
-                .unwrap()
-                .unwrap();
-        }
-    }
-
     // fn scan(&mut self) {
     //     self.reset_scan();
 
@@ -265,42 +180,20 @@ impl Discovery {
             self.is_scanning = true;
 
             let tx = self.action_tx.clone().unwrap();
-            let semaphore = Arc::new(Semaphore::new(POOL_SIZE));
 
+            // -- ping sweep now lives in scan_core::discovery; the component
+            // just translates core events into actions.
             self.task = tokio::spawn(async move {
-                let ips = get_ips4_from_cidr(cidr);
-                let tasks: Vec<_> = ips
-                    .iter()
-                    .map(|&ip| {
-                        let s = semaphore.clone();
-                        let tx = tx.clone();
-                        async move {
-                            let _permit = s.acquire().await.unwrap();
-                            let client =
-                                Client::new(&Config::default()).expect("Cannot create client");
-                            let payload = [0; 56];
-                            let mut pinger = client
-                                .pinger(IpAddr::V4(ip), PingIdentifier(random()))
-                                .await;
-                            pinger.timeout(Duration::from_secs(2));
-
-                            match pinger.ping(PingSequence(2), &payload).await {
-                                Ok((IcmpPacket::V4(packet), _dur)) => {
-                                    let _ = tx.send(Action::PingIp(packet.get_real_dest().to_string()));
-                                    let _ = tx.send(Action::CountIp);
-                                }
-                                Ok(_) => {
-                                    let _ = tx.send(Action::CountIp);
-                                }
-                                Err(_) => {
-                                    let _ = tx.send(Action::CountIp);
-                                }
-                            }
-                        }
-                    })
-                    .collect();
-                // Run all tasks concurrently, not sequentially
-                let _ = join_all(tasks).await;
+                let on_event = move |event: PingEvent| match event {
+                    PingEvent::Alive(ip) => {
+                        let _ = tx.send(Action::PingIp(ip.to_string()));
+                        let _ = tx.send(Action::CountIp);
+                    }
+                    PingEvent::Done => {
+                        let _ = tx.send(Action::CountIp);
+                    }
+                };
+                let _ = ping_sweep(&cidr, Duration::from_secs(2), on_event).await;
             });
         };
     }
@@ -328,20 +221,7 @@ impl Discovery {
 
     /// Try to get MAC from the system's ARP cache (/proc/net/arp on Linux)
     fn try_arp_cache(&mut self) {
-        let content = match fs::read_to_string("/proc/net/arp") {
-            Ok(c) => c,
-            Err(_) => return, // Not on Linux or no access
-        };
-
-        for line in content.lines().skip(1) { // skip header
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() < 4 {
-                continue;
-            }
-            // Format: IP address HW type Flags HW address Mask Device
-            let ip_str = parts[0];
-            let hw_addr_str = parts[3];
-
+        for (ip_str, hw_addr_str) in read_arp_cache() {
             // Check if this is a known scanned IP
             if let Some(n) = self
                 .scanned_ips
@@ -350,7 +230,7 @@ impl Discovery {
             {
                 // Only use if we don't have a MAC yet, or it's currently empty
                 if n.mac.is_empty() {
-                    n.mac = hw_addr_str.to_string();
+                    n.mac = hw_addr_str;
 
                     if let Some(oui) = &self.oui {
                         let oui_res = oui.lookup_by_mac(&n.mac);
@@ -366,16 +246,22 @@ impl Discovery {
 
     /// Send ARP request for a specific IP and schedule retries if no response
     fn send_arp_with_retry(&mut self, ip: &str) {
-        let ipv4: Ipv4Addr = ip.parse().unwrap();
-        // send_arp_blocking does blocking I/O — run it on a dedicated thread.
-        // Clone the interface and tx to move into the blocking task.
-        if let (Some(intf), Some(tx)) = (&self.active_interface, &self.action_tx) {
-            let intf_clone = intf.clone();
-            let tx_clone = tx.clone();
-            tokio::task::spawn_blocking(move || {
-                Self::send_arp_blocking(&intf_clone, ipv4, &tx_clone);
-            });
+        // Send another ARP request (blocking I/O — run on dedicated thread)
+        if let Ok(ipv4) = ip.parse::<Ipv4Addr>() {
+            if let Some(intf) = &self.active_interface {
+                let intf_clone = intf.clone();
+                tokio::task::spawn_blocking(move || {
+                    send_arp_request(&intf_clone, ipv4);
+                });
+            }
         }
+        // Try reading from kernel ARP cache as fallback
+        self.try_arp_cache();
+    }
+
+    /// Send an ARP request for `ip` and schedule ArpRetry actions at 1s, 2s, 3s
+    fn start_arp_resolution(&mut self, ip: &str) {
+        self.send_arp_with_retry(ip);
 
         // Schedule retries at 1s, 2s, 3s if no ARP response received
         let ip_clone = ip.to_string();
@@ -413,7 +299,7 @@ impl Discovery {
 
     fn process_ip(&mut self, ip: &str) {
         // Send ARP request to get MAC address (now runs on blocking thread)
-        self.send_arp_with_retry(ip);
+        self.start_arp_resolution(ip);
 
         // Do the initial DNS lookup asynchronously on a blocking thread.
         // The IP is added immediately with empty hostname; the retry mechanism
@@ -671,18 +557,8 @@ impl Component for Discovery {
         if self.cidr.is_none() {
             self.set_cidr(String::from(DEFAULT_IP), false);
         }
-        // -- init oui with embedded fresh database
-        let csv_data = include_str!("../../assets/oui.csv");
-        match Oui::from_csv_str(csv_data) {
-            Ok(s) => self.oui = Some(s),
-            Err(_) => {
-                // Fallback to default bundled DB if embedded fails
-                match Oui::default() {
-                    Ok(s) => self.oui = Some(s),
-                    Err(_) => self.oui = None,
-                }
-            }
-        }
+        // -- init oui with embedded fresh database (via scan_core)
+        self.oui = load_oui();
         Ok(())
     }
 
@@ -761,18 +637,8 @@ impl Component for Discovery {
         }
         // -- ARP retry: send another ARP request + try /proc/net/arp
         if let Action::ArpRetry(ref ip) = action {
-            // Send another ARP request (blocking I/O — run on dedicated thread)
-            if let Ok(ipv4) = ip.parse::<Ipv4Addr>() {
-                if let (Some(intf), Some(tx)) = (&self.active_interface, &self.action_tx) {
-                    let intf_clone = intf.clone();
-                    let tx_clone = tx.clone();
-                    tokio::task::spawn_blocking(move || {
-                        Self::send_arp_blocking(&intf_clone, ipv4, &tx_clone);
-                    });
-                }
-            }
-            // Try reading from kernel ARP cache as fallback
-            self.try_arp_cache();
+            // Send another ARP request + try /proc/net/arp fallback
+            self.send_arp_with_retry(ip);
         }
         // -- Scan CIDR
         if let Action::ScanCidr = action {
