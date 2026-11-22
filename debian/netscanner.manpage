@@ -39,12 +39,6 @@ data) designed for scripts and LLM agents. Exit codes: 0 success, 1 scan
 error, 2 usage error.
 .SH OPTIONS
 .TP
-.BR \-t ", " \-\-tick\-rate " " \fIFLOAT\fR
-Tick rate, i.e. number of ticks per second [default: 1]
-.TP
-.BR \-f ", " \-\-frame\-rate " " \fIFLOAT\fR
-Frame rate, i.e. number of frames per second [default: 10]
-.TP
 .BR \-h ", " \-\-help
 Print help
 .TP

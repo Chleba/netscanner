@@ -30,6 +30,7 @@ pub struct Cli {
         short,
         long,
         value_name = "FLOAT",
+        hide = true,
         help = "Tick rate, i.e. number of ticks per second (TUI only)",
         default_value_t = 1.0
     )]
@@ -39,6 +40,7 @@ pub struct Cli {
         short,
         long,
         value_name = "FLOAT",
+        hide = true,
         help = "Frame rate, i.e. number of frames per second (TUI only)",
         default_value_t = 10.0
     )]
