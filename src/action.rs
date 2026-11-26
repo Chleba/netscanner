@@ -3,8 +3,8 @@ use pnet::datalink::NetworkInterface;
 use pnet::util::MacAddr;
 use ratatui::text::Line;
 use serde::{
-    de::{self, Deserializer, Visitor},
     Deserialize, Serialize,
+    de::{self, Deserializer, Visitor},
 };
 use std::{fmt, net::Ipv4Addr};
 
@@ -106,7 +106,9 @@ impl<'de> Deserialize<'de> for Action {
                         Ok(Action::Error(error_msg.to_string()))
                     }
                     data if data.starts_with("HostnameUpdate(") => {
-                        let inner = data.trim_start_matches("HostnameUpdate(").trim_end_matches(')');
+                        let inner = data
+                            .trim_start_matches("HostnameUpdate(")
+                            .trim_end_matches(')');
                         let parts: Vec<&str> = inner.splitn(2, ",").collect();
                         if parts.len() == 2 {
                             Ok(Action::HostnameUpdate(
@@ -114,7 +116,10 @@ impl<'de> Deserialize<'de> for Action {
                                 parts[1].trim().to_string(),
                             ))
                         } else {
-                            Err(E::custom(format!("Invalid HostnameUpdate format: {}", value)))
+                            Err(E::custom(format!(
+                                "Invalid HostnameUpdate format: {}",
+                                value
+                            )))
                         }
                     }
                     data if data.starts_with("Resize(") => {

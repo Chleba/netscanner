@@ -103,11 +103,14 @@ impl WifiChart {
             .block(
                 Block::default()
                     .title_top(Line::from("|WiFi signals|").yellow().right_aligned())
-                    .title_bottom(Line::from(vec![
-                        Span::styled("|hide ", Style::default().fg(Color::Yellow)),
-                        Span::styled("g", Style::default().fg(Color::Red)),
-                        Span::styled("raph|", Style::default().fg(Color::Yellow)),
-                    ]).right_aligned())
+                    .title_bottom(
+                        Line::from(vec![
+                            Span::styled("|hide ", Style::default().fg(Color::Yellow)),
+                            Span::styled("g", Style::default().fg(Color::Red)),
+                            Span::styled("raph|", Style::default().fg(Color::Yellow)),
+                        ])
+                        .right_aligned(),
+                    )
                     .border_style(Style::default().fg(Color::Rgb(100, 100, 100)))
                     .borders(Borders::ALL)
                     .border_type(DEFAULT_BORDER_STYLE)

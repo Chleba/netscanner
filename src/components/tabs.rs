@@ -2,12 +2,12 @@ use color_eyre::eyre::Result;
 use color_eyre::owo_colors::OwoColorize;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Stylize;
-use ratatui::{prelude::*, widgets::*};
 use ratatui::{
     layout::Position,
     text::{Line, Span},
     widgets::Paragraph,
 };
+use ratatui::{prelude::*, widgets::*};
 use serde::{Deserialize, Serialize};
 use strum::{EnumCount, IntoEnumIterator};
 use tokio::sync::mpsc::UnboundedSender;
@@ -59,11 +59,8 @@ impl Tabs {
                     title_spans
                 });
 
-        let title = Line::from(vec![
-            "|".yellow(),
-            "Tab".red().bold(),
-            "s|".yellow(),
-        ]).right_aligned();
+        let title =
+            Line::from(vec!["|".yellow(), "Tab".red().bold(), "s|".yellow()]).right_aligned();
 
         let arrrow = String::from(char::from_u32(0x25bc).unwrap_or('>'));
         let b = Block::default()

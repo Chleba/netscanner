@@ -143,11 +143,14 @@ impl WifiScan {
         .block(
             Block::default()
                 .title_top(Line::from("|WiFi Networks|").yellow().right_aligned())
-                .title_bottom(Line::from(vec![
-                    Span::styled("|show ", Style::default().fg(Color::Yellow)),
-                    Span::styled("g", Style::default().fg(Color::Red)),
-                    Span::styled("raph|", Style::default().fg(Color::Yellow)),
-                ]).right_aligned())
+                .title_bottom(
+                    Line::from(vec![
+                        Span::styled("|show ", Style::default().fg(Color::Yellow)),
+                        Span::styled("g", Style::default().fg(Color::Red)),
+                        Span::styled("raph|", Style::default().fg(Color::Yellow)),
+                    ])
+                    .right_aligned(),
+                )
                 .border_style(Style::default().fg(Color::Rgb(100, 100, 100)))
                 .borders(Borders::ALL)
                 .border_type(DEFAULT_BORDER_STYLE)
@@ -198,13 +201,12 @@ impl WifiScan {
             }
         }
         // -- sort wifi networks by signal strength (known RSSI first, descending)
-        self.wifis.sort_by(|a, b| {
-            match (a.signal < 0.0, b.signal < 0.0) {
+        self.wifis
+            .sort_by(|a, b| match (a.signal < 0.0, b.signal < 0.0) {
                 (true, false) => std::cmp::Ordering::Less,
                 (false, true) => std::cmp::Ordering::Greater,
                 _ => b.signal.partial_cmp(&a.signal).unwrap(),
-            }
-        });
+            });
     }
 
     fn app_tick(&mut self) -> Result<()> {

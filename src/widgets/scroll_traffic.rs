@@ -41,7 +41,10 @@ impl StatefulWidget for TrafficScroll {
                 .title_style(Style::default().fg(Color::Blue))
                 .title(Line::from(vec![
                     Span::styled(item.ip.to_string(), Style::default().fg(Color::Blue)),
-                    Span::styled(format!(" ({})", item.hostname.clone()), Style::default().fg(Color::Magenta)),
+                    Span::styled(
+                        format!(" ({})", item.hostname.clone()),
+                        Style::default().fg(Color::Magenta),
+                    ),
                 ]));
             scrollview.render_widget(b, b_rect);
 
@@ -60,12 +63,15 @@ impl StatefulWidget for TrafficScroll {
                 .label(Span::styled(&d_label, Style::default().fg(Color::Green)))
                 .filled_style(Style::default().fg(Color::Green))
                 .unfilled_style(Style::default().fg(Color::Rgb(60, 60, 60)));
-            scrollview.render_widget(d_gauge, Rect {
-                x: 1,
-                y: row_y,
-                width: half_width,
-                height: 1,
-            });
+            scrollview.render_widget(
+                d_gauge,
+                Rect {
+                    x: 1,
+                    y: row_y,
+                    width: half_width,
+                    height: 1,
+                },
+            );
 
             // -- Upload line gauge (right half)
             let u_ratio = Self::safe_ratio(item.upload, total.1);
@@ -75,12 +81,15 @@ impl StatefulWidget for TrafficScroll {
                 .label(Span::styled(&u_label, Style::default().fg(Color::Red)))
                 .filled_style(Style::default().fg(Color::Red))
                 .unfilled_style(Style::default().fg(Color::Rgb(60, 60, 60)));
-            scrollview.render_widget(u_gauge, Rect {
-                x: 1 + half_width as u16,
-                y: row_y,
-                width: half_width,
-                height: 1,
-            });
+            scrollview.render_widget(
+                u_gauge,
+                Rect {
+                    x: 1 + half_width as u16,
+                    y: row_y,
+                    width: half_width,
+                    height: 1,
+                },
+            );
 
             // -- spacer row
             let spacer_rect = Rect {
