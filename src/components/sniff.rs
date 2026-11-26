@@ -5,9 +5,9 @@ use ipnetwork::IpNetwork;
 use pnet::{
     datalink::NetworkInterface,
     packet::{
+        MutablePacket, Packet,
         arp::{ArpHardwareTypes, ArpOperations, ArpPacket, MutableArpPacket},
         ethernet::{EtherTypes, MutableEthernetPacket},
-        MutablePacket, Packet,
     },
 };
 use ratatui::style::Stylize;
@@ -22,7 +22,7 @@ use crate::{
     action::Action,
     config::DEFAULT_BORDER_STYLE,
     enums::{PacketTypeEnum, PacketsInfoTypesEnum, TabsEnum},
-    layout::{get_vertical_layout, HORIZONTAL_CONSTRAINTS},
+    layout::{HORIZONTAL_CONSTRAINTS, get_vertical_layout},
     tui::Frame,
     utils::bytes_convert,
     widgets::scroll_traffic::TrafficScroll,
@@ -162,22 +162,28 @@ impl Sniffer {
 
     fn make_ips_block(&self) -> Block<'_> {
         let ips_block = Block::default()
-            .title_bottom(Line::from(vec![
-                Span::styled("|", Style::default().fg(Color::Yellow)),
-                Span::styled(
-                    String::from(char::from_u32(0x25b2).unwrap_or('<')),
-                    Style::default().fg(Color::Red),
-                ),
-                Span::styled(
-                    String::from(char::from_u32(0x25bc).unwrap_or('>')),
-                    Style::default().fg(Color::Red),
-                ),
-                Span::styled("scroll|", Style::default().fg(Color::Yellow)),
-            ]).right_aligned())
-            .title_top(Line::from(vec![Span::styled(
-                "|Download/Upload|",
-                Style::default().fg(Color::Yellow),
-            )]).right_aligned())
+            .title_bottom(
+                Line::from(vec![
+                    Span::styled("|", Style::default().fg(Color::Yellow)),
+                    Span::styled(
+                        String::from(char::from_u32(0x25b2).unwrap_or('<')),
+                        Style::default().fg(Color::Red),
+                    ),
+                    Span::styled(
+                        String::from(char::from_u32(0x25bc).unwrap_or('>')),
+                        Style::default().fg(Color::Red),
+                    ),
+                    Span::styled("scroll|", Style::default().fg(Color::Yellow)),
+                ])
+                .right_aligned(),
+            )
+            .title_top(
+                Line::from(vec![Span::styled(
+                    "|Download/Upload|",
+                    Style::default().fg(Color::Yellow),
+                )])
+                .right_aligned(),
+            )
             .borders(Borders::ALL)
             .border_style(Color::Rgb(100, 100, 100))
             .border_type(BorderType::Rounded);
@@ -186,10 +192,13 @@ impl Sniffer {
 
     fn make_sum_block(&self) -> Block<'_> {
         let ips_block = Block::default()
-            .title_top(Line::from(vec![Span::styled(
-                "|Summary|",
-                Style::default().fg(Color::Yellow),
-            )]).right_aligned())
+            .title_top(
+                Line::from(vec![Span::styled(
+                    "|Summary|",
+                    Style::default().fg(Color::Yellow),
+                )])
+                .right_aligned(),
+            )
             .borders(Borders::ALL)
             .border_style(Color::Rgb(100, 100, 100))
             .border_type(BorderType::Rounded);
@@ -198,10 +207,13 @@ impl Sniffer {
 
     fn make_charts_block(&self) -> Block<'_> {
         Block::default()
-            .title_top(Line::from(vec![Span::styled(
-                "|Protocols sum|",
-                Style::default().fg(Color::Yellow),
-            )]).right_aligned())
+            .title_top(
+                Line::from(vec![Span::styled(
+                    "|Protocols sum|",
+                    Style::default().fg(Color::Yellow),
+                )])
+                .right_aligned(),
+            )
             .borders(Borders::ALL)
             .border_style(Color::Rgb(100, 100, 100))
             .border_type(BorderType::Rounded)
@@ -405,5 +417,58 @@ impl Component for Sniffer {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::enums::{TCPPacketInfo, UDPPacketInfo};
+    use std::net::Ipv6Addr;
+
+    #[test]
+    fn ipv6_tcp_udp_flows_counted_in_traffic() {
+        let mut sniffer = Sniffer::new();
+        let src = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let dst = IpAddr::V6("fe80::1".parse::<Ipv6Addr>().unwrap());
+
+        // -- v6 UDP packet src -> dst
+        sniffer.process_packet(PacketsInfoTypesEnum::Udp(UDPPacketInfo {
+            interface_name: String::from("test0"),
+            source: src,
+            source_port: 5353,
+            destination: dst,
+            destination_port: 5353,
+            length: 100,
+            raw_str: String::new(),
+        }));
+        // -- v6 TCP packet dst -> src
+        sniffer.process_packet(PacketsInfoTypesEnum::Tcp(TCPPacketInfo {
+            interface_name: String::from("test0"),
+            source: dst,
+            source_port: 443,
+            destination: src,
+            destination_port: 50_000,
+            length: 50,
+            raw_str: String::new(),
+        }));
+
+        assert_eq!(sniffer.udp_sum, 100.0);
+        assert_eq!(sniffer.tcp_sum, 50.0);
+        assert_eq!(sniffer.traffic_ips.len(), 2);
+        let src_entry = sniffer
+            .traffic_ips
+            .iter()
+            .find(|t| t.ip == src)
+            .expect("v6 source ip should be tracked");
+        assert_eq!(src_entry.upload, 100.0);
+        assert_eq!(src_entry.download, 50.0);
+        let dst_entry = sniffer
+            .traffic_ips
+            .iter()
+            .find(|t| t.ip == dst)
+            .expect("v6 destination ip should be tracked");
+        assert_eq!(dst_entry.download, 100.0);
+        assert_eq!(dst_entry.upload, 50.0);
     }
 }

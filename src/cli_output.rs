@@ -43,6 +43,8 @@ const W_SSID: usize = 24;
 const W_CHANNEL: usize = 6;
 const W_NAME: usize = 20;
 const W_IPV4: usize = 20;
+/// Worst-case IPv6 with prefix: 39-char address + "/128".
+const W_IPV6: usize = 43;
 const W_PORTS: usize = 12;
 
 /// Human-readable table for host discovery results.
@@ -105,8 +107,8 @@ pub fn print_ports_table(entry: &PortEntry) {
 /// Human-readable table for interface listing.
 pub fn print_interfaces_table(interfaces: &[InterfaceEntry]) {
     println!(
-        "{:<W_NAME$} {:<W_IPV4$} {:<W_MAC$} {}",
-        "NAME", "IPV4", "MAC", "STATE"
+        "{:<W_NAME$} {:<W_IPV4$} {:<W_IPV6$} {:<W_MAC$} {}",
+        "NAME", "IPV4", "IPV6", "MAC", "STATE"
     );
     for i in interfaces {
         let state = if i.is_active {
@@ -117,9 +119,10 @@ pub fn print_interfaces_table(interfaces: &[InterfaceEntry]) {
             "down"
         };
         println!(
-            "{:<W_NAME$} {:<W_IPV4$} {:<W_MAC$} {}",
+            "{:<W_NAME$} {:<W_IPV4$} {:<W_IPV6$} {:<W_MAC$} {}",
             i.name,
             i.ipv4.as_deref().unwrap_or(""),
+            i.ipv6.as_deref().unwrap_or(""),
             i.mac.as_deref().unwrap_or(""),
             state
         );

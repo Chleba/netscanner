@@ -1,13 +1,13 @@
 use std::cmp;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use cidr::Ipv4Cidr;
-use color_eyre::eyre::Result;
+use cidr::{IpCidr, Ipv4Cidr};
+use color_eyre::eyre::{Result, eyre};
 use directories::ProjectDirs;
 use human_panic::metadata;
 use lazy_static::lazy_static;
-use std::net::Ipv4Addr;
 use tracing::error;
 use tracing_error::ErrorLayer;
 use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
@@ -40,6 +40,43 @@ pub fn get_ips4_from_cidr(cidr: Ipv4Cidr) -> Vec<Ipv4Addr> {
         ips.push(ip.address());
     }
     ips
+}
+
+/// Hard cap on the number of hosts enumerated from a CIDR range. Ranges
+/// beyond this size are refused instead of truncated (large IPv6 prefixes
+/// use neighbor discovery in `scan_core::discovery` instead).
+pub const MAX_CIDR_HOSTS: usize = 65_536;
+
+/// Host count a CIDR range holds, as a hint for scan-strategy selection
+/// (enumerate vs neighbor discovery). `None` when the count does not fit
+/// `u64` (2^64 hosts and beyond, i.e. IPv6 prefixes shorter than /64).
+pub fn cidr_size_hint(cidr: IpCidr) -> Option<u64> {
+    // host bits: 0 for /32 resp. /128, 128 for ::/0
+    let host_bits: u32 = match &cidr {
+        IpCidr::V4(c) => 32 - c.network_length() as u32,
+        IpCidr::V6(c) => 128 - c.network_length() as u32,
+    };
+    1u64.checked_shl(host_bits) // None when host_bits >= 64 (count >= 2^64)
+}
+
+/// Enumerate all addresses in a CIDR range, IPv4 or IPv6 (std `Ord` orders
+/// `IpAddr` v4 before v6). Errors when the range holds more than
+/// [`MAX_CIDR_HOSTS`] hosts — never truncates.
+pub fn get_ips_from_cidr(cidr: IpCidr) -> Result<Vec<IpAddr>> {
+    if cidr_size_hint(cidr).is_none_or(|hosts| hosts > MAX_CIDR_HOSTS as u64) {
+        // 2^16 == 65_536 == MAX_CIDR_HOSTS exactly; anything larger is over
+        // the cap (cidr_size_hint returns None beyond u64, which is also
+        // over the cap)
+        return Err(eyre!(
+            "CIDR '{cidr}' spans more than {} hosts, which exceeds the enumeration cap — refusing to scan. Use a longer prefix (IPv4: /16 or longer, IPv6: /112 or longer).",
+            MAX_CIDR_HOSTS
+        ));
+    }
+    let mut ips = Vec::new();
+    for ip in cidr.iter() {
+        ips.push(ip.address());
+    }
+    Ok(ips)
 }
 
 pub fn count_ipv4_net_length(net_length: u32) -> u32 {
@@ -249,4 +286,76 @@ Authors: {author}
 Config directory: {config_dir_path}
 Data directory: {data_dir_path}"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_ips_from_cidr_v4_matches_v4_helper() {
+        let cidr: IpCidr = "192.168.1.0/30".parse().unwrap();
+        assert_eq!(
+            get_ips_from_cidr(cidr).unwrap(),
+            get_ips4_from_cidr("192.168.1.0/30".parse().unwrap())
+                .into_iter()
+                .map(IpAddr::V4)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn get_ips_from_cidr_v6_enumerates_compressed() {
+        let cidr: IpCidr = "2001:db8::/126".parse().unwrap();
+        let ips = get_ips_from_cidr(cidr).unwrap();
+        assert_eq!(
+            ips,
+            vec![
+                "2001:db8::".parse::<IpAddr>().unwrap(),
+                "2001:db8::1".parse::<IpAddr>().unwrap(),
+                "2001:db8::2".parse::<IpAddr>().unwrap(),
+                "2001:db8::3".parse::<IpAddr>().unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn get_ips_from_cidr_cap_errors_on_large_v6() {
+        // 2001:db8::/64 holds 2^64 hosts — far beyond the cap
+        let cidr: IpCidr = "2001:db8::/64".parse().unwrap();
+        let err = get_ips_from_cidr(cidr).unwrap_err().to_string();
+        assert!(err.contains("enumeration cap"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn get_ips_from_cidr_allows_range_at_cap() {
+        // /112 holds exactly 65_536 hosts — at the cap, not beyond
+        let cidr: IpCidr = "2001:db8::/112".parse().unwrap();
+        assert!(get_ips_from_cidr(cidr).is_ok());
+    }
+
+    #[test]
+    fn cidr_size_hint_counts_hosts() {
+        assert_eq!(cidr_size_hint("192.168.1.0/24".parse().unwrap()), Some(256));
+        assert_eq!(cidr_size_hint("2001:db8::/120".parse().unwrap()), Some(256));
+        assert_eq!(cidr_size_hint("2001:db8::1/128".parse().unwrap()), Some(1));
+        // v4 /0 holds 2^32 hosts — fits u64
+        assert_eq!(
+            cidr_size_hint("0.0.0.0/0".parse().unwrap()),
+            Some(1u64 << 32)
+        );
+        // 2^64 hosts and more do not fit u64
+        assert_eq!(cidr_size_hint("2001:db8::/64".parse().unwrap()), None);
+        assert_eq!(cidr_size_hint("::/0".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn ipaddr_sort_orders_v4_before_v6() {
+        // pin std Ord semantics so result tables never interleave families
+        let v4: IpAddr = "192.168.1.1".parse().unwrap();
+        let v6: IpAddr = "fe80::1".parse().unwrap();
+        let mut ips = vec![v6, v4];
+        ips.sort();
+        assert_eq!(ips, vec![v4, v6]);
+    }
 }

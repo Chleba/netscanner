@@ -1,22 +1,22 @@
 use chrono::{DateTime, Local};
 use color_eyre::eyre::Result;
 use color_eyre::owo_colors::OwoColorize;
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ipnetwork::Ipv4Network;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use pnet::datalink::{Channel, ChannelType, NetworkInterface};
-use pnet::packet::icmpv6::Icmpv6Types;
+use pnet::packet::icmpv6::{Icmpv6Type, Icmpv6Types};
 use pnet::packet::{
+    MutablePacket, Packet,
     arp::{ArpHardwareTypes, ArpOperations, ArpPacket, MutableArpPacket},
     ethernet::{EtherTypes, EthernetPacket, MutableEthernetPacket},
-    icmp::{echo_reply, echo_request, IcmpPacket, IcmpTypes},
+    icmp::{IcmpPacket, IcmpTypes, echo_reply, echo_request},
     icmpv6::Icmpv6Packet,
     ip::{IpNextHeaderProtocol, IpNextHeaderProtocols},
     ipv4::Ipv4Packet,
     ipv6::Ipv6Packet,
     tcp::TcpPacket,
     udp::UdpPacket,
-    MutablePacket, Packet,
 };
 use pnet::util::MacAddr;
 
@@ -27,8 +27,8 @@ use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -37,8 +37,8 @@ use tokio::{
     sync::mpsc::{self, UnboundedReceiver, UnboundedSender},
     task,
 };
-use tui_input::backend::crossterm::EventHandler;
 use tui_input::Input;
+use tui_input::backend::crossterm::EventHandler;
 
 use super::{Component, Frame};
 use crate::{
@@ -56,6 +56,26 @@ use crate::{
 use strum::{EnumCount, IntoEnumIterator};
 
 static INPUT_SIZE: usize = 30;
+
+/// Maps an ICMPv6 type to a human-readable label used in the packet dump table.
+/// Unrecognized type values render as " unknown " — this match is total, so any
+/// `Icmpv6Type` value is handled without panicking.
+fn icmp6_type_label(icmp_type: Icmpv6Type) -> &'static str {
+    match icmp_type {
+        Icmpv6Types::DestinationUnreachable => " destination unreachable ",
+        Icmpv6Types::PacketTooBig => " packet too big ",
+        Icmpv6Types::TimeExceeded => " time exceeded ",
+        Icmpv6Types::ParameterProblem => " parameter problem ",
+        Icmpv6Types::EchoRequest => " echo request ",
+        Icmpv6Types::EchoReply => " echo reply ",
+        Icmpv6Types::RouterSolicit => " router solicit ",
+        Icmpv6Types::RouterAdvert => " router advert ",
+        Icmpv6Types::NeighborSolicit => " neighbor solicit ",
+        Icmpv6Types::NeighborAdvert => " neighbor advert ",
+        Icmpv6Types::Redirect => " redirect ",
+        _ => " unknown ",
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArpPacketData {
@@ -579,11 +599,7 @@ impl PacketDump {
                 let logs = self.get_array_by_packet_type(self.packet_type);
                 let logs_len = logs.len();
                 if index == 0 {
-                    if logs_len > 0 {
-                        logs.len() - 1
-                    } else {
-                        0
-                    }
+                    if logs_len > 0 { logs.len() - 1 } else { 0 }
                 } else {
                     index - 1
                 }
@@ -710,27 +726,8 @@ impl PacketDump {
                             Style::default().fg(Color::Red).bg(Color::Black),
                         ));
 
-                        let mut icmp_type_str = " unknown ";
-                        match icmp.icmp_type {
-                            Icmpv6Types::EchoRequest => {
-                                icmp_type_str = " echo request ";
-                            }
-                            Icmpv6Types::EchoReply => {
-                                icmp_type_str = " echo reply ";
-                            }
-                            Icmpv6Types::NeighborAdvert => {
-                                icmp_type_str = " neighbor advert ";
-                            }
-                            Icmpv6Types::NeighborSolicit => {
-                                icmp_type_str = " neighbor solicit ";
-                            }
-                            Icmpv6Types::Redirect => {
-                                icmp_type_str = " redirect ";
-                            }
-                            _ => {}
-                        }
                         spans.push(Span::styled(
-                            icmp_type_str,
+                            icmp6_type_label(icmp.icmp_type),
                             Style::default().fg(Color::Yellow),
                         ));
 
@@ -938,32 +935,41 @@ impl PacketDump {
             .block(
                 Block::default()
                     .title_top(Line::from(dump_spans).right_aligned())
-                    .title_bottom(Line::from(vec![
-                        Span::raw("|"),
-                        Span::styled(
-                            "e",
-                            Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
-                        ),
-                        Span::styled("xport data", Style::default().fg(Color::Yellow)),
-                        Span::raw("|"),
-                    ]).left_aligned())
-                    .title_top(Line::from(vec![Span::styled(
-                        "|Packets|",
-                        Style::default().fg(Color::Yellow),
-                    )]).right_aligned())
+                    .title_bottom(
+                        Line::from(vec![
+                            Span::raw("|"),
+                            Span::styled(
+                                "e",
+                                Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
+                            ),
+                            Span::styled("xport data", Style::default().fg(Color::Yellow)),
+                            Span::raw("|"),
+                        ])
+                        .left_aligned(),
+                    )
+                    .title_top(
+                        Line::from(vec![Span::styled(
+                            "|Packets|",
+                            Style::default().fg(Color::Yellow),
+                        )])
+                        .right_aligned(),
+                    )
                     .title_top(Line::from(type_titles).left_aligned())
-                    .title_bottom(Line::from(vec![
-                        Span::styled("|", Style::default().fg(Color::Yellow)),
-                        Span::styled(
-                            String::from(char::from_u32(0x25b2).unwrap_or('>')),
-                            Style::default().fg(Color::Red),
-                        ),
-                        Span::styled(
-                            String::from(char::from_u32(0x25bc).unwrap_or('>')),
-                            Style::default().fg(Color::Red),
-                        ),
-                        Span::styled("select|", Style::default().fg(Color::Yellow)),
-                    ]).right_aligned())
+                    .title_bottom(
+                        Line::from(vec![
+                            Span::styled("|", Style::default().fg(Color::Yellow)),
+                            Span::styled(
+                                String::from(char::from_u32(0x25b2).unwrap_or('>')),
+                                Style::default().fg(Color::Red),
+                            ),
+                            Span::styled(
+                                String::from(char::from_u32(0x25bc).unwrap_or('>')),
+                                Style::default().fg(Color::Red),
+                            ),
+                            Span::styled("select|", Style::default().fg(Color::Yellow)),
+                        ])
+                        .right_aligned(),
+                    )
                     .border_style(Style::default().fg(Color::Rgb(100, 100, 100)))
                     .borders(Borders::ALL) // .padding(Padding::new(1, 0, 2, 0)),
                     .border_type(DEFAULT_BORDER_STYLE),
@@ -997,29 +1003,35 @@ impl PacketDump {
                         Mode::Normal => Style::default().fg(Color::Rgb(100, 100, 100)),
                     })
                     .border_type(DEFAULT_BORDER_STYLE)
-                    .title_bottom(Line::from(vec![
-                        Span::raw("|"),
-                        Span::styled(
-                            "i",
-                            Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
-                        ),
-                        Span::styled("nput", Style::default().fg(Color::Yellow)),
-                        Span::raw("/"),
-                        Span::styled(
-                            "ESC",
-                            Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
-                        ),
-                        Span::raw("|"),
-                    ]).right_aligned())
-                    .title_bottom(Line::from(vec![
-                        Span::raw("|"),
-                        Span::styled(
-                            "c",
-                            Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
-                        ),
-                        Span::styled("lear", Style::default().fg(Color::Yellow)),
-                        Span::raw("|"),
-                    ]).left_aligned()),
+                    .title_bottom(
+                        Line::from(vec![
+                            Span::raw("|"),
+                            Span::styled(
+                                "i",
+                                Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
+                            ),
+                            Span::styled("nput", Style::default().fg(Color::Yellow)),
+                            Span::raw("/"),
+                            Span::styled(
+                                "ESC",
+                                Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
+                            ),
+                            Span::raw("|"),
+                        ])
+                        .right_aligned(),
+                    )
+                    .title_bottom(
+                        Line::from(vec![
+                            Span::raw("|"),
+                            Span::styled(
+                                "c",
+                                Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
+                            ),
+                            Span::styled("lear", Style::default().fg(Color::Yellow)),
+                            Span::raw("|"),
+                        ])
+                        .left_aligned(),
+                    ),
             );
         input
     }
@@ -1052,7 +1064,8 @@ impl Component for PacketDump {
                         Action::ModeChange(Mode::Normal)
                     }
                     _ => {
-                        self.input.handle_event(&ratatui::crossterm::event::Event::Key(key));
+                        self.input
+                            .handle_event(&ratatui::crossterm::event::Event::Key(key));
                         return Ok(None);
                     }
                 },
@@ -1229,5 +1242,52 @@ impl Component for PacketDump {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icmp6_type_labels_cover_known_types_and_unknown_fallback() {
+        assert_eq!(icmp6_type_label(Icmpv6Types::EchoRequest), " echo request ");
+        assert_eq!(icmp6_type_label(Icmpv6Types::EchoReply), " echo reply ");
+        assert_eq!(
+            icmp6_type_label(Icmpv6Types::RouterSolicit),
+            " router solicit "
+        );
+        assert_eq!(
+            icmp6_type_label(Icmpv6Types::RouterAdvert),
+            " router advert "
+        );
+        assert_eq!(
+            icmp6_type_label(Icmpv6Types::NeighborSolicit),
+            " neighbor solicit "
+        );
+        assert_eq!(
+            icmp6_type_label(Icmpv6Types::NeighborAdvert),
+            " neighbor advert "
+        );
+        assert_eq!(icmp6_type_label(Icmpv6Types::Redirect), " redirect ");
+        assert_eq!(
+            icmp6_type_label(Icmpv6Types::DestinationUnreachable),
+            " destination unreachable "
+        );
+        assert_eq!(
+            icmp6_type_label(Icmpv6Types::PacketTooBig),
+            " packet too big "
+        );
+        assert_eq!(
+            icmp6_type_label(Icmpv6Types::TimeExceeded),
+            " time exceeded "
+        );
+        assert_eq!(
+            icmp6_type_label(Icmpv6Types::ParameterProblem),
+            " parameter problem "
+        );
+        // -- any unrecognized type value renders as " unknown " (no panic)
+        assert_eq!(icmp6_type_label(Icmpv6Type(42)), " unknown ");
+        assert_eq!(icmp6_type_label(Icmpv6Type(255)), " unknown ");
     }
 }

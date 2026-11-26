@@ -1,4 +1,3 @@
-use cidr::Ipv4Cidr;
 use color_eyre::eyre::Result;
 use color_eyre::owo_colors::OwoColorize;
 use dns_lookup::{lookup_addr, lookup_host};
@@ -10,7 +9,7 @@ use ratatui::style::Stylize;
 use core::str;
 use port_desc::{PortDescription, TransportProtocol};
 use ratatui::{prelude::*, widgets::*};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::{string, time::Duration};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -85,9 +84,10 @@ impl Ports {
         // will fill in the hostname via HostnamePortsUpdate action.
         tokio::spawn(async move {
             let hip: IpAddr = ip_clone.parse().unwrap();
-            let hostname = tokio::task::spawn_blocking(move || lookup_addr(&hip).unwrap_or_default())
-                .await
-                .unwrap_or_default();
+            let hostname =
+                tokio::task::spawn_blocking(move || lookup_addr(&hip).unwrap_or_default())
+                    .await
+                    .unwrap_or_default();
             if !hostname.is_empty() {
                 let _ = tx.send(Action::HostnameUpdate(ip_clone, hostname));
             }
@@ -104,9 +104,9 @@ impl Ports {
             });
 
             self.ip_ports.sort_by(|a, b| {
-                let a_ip: Ipv4Addr = a.ip.parse::<Ipv4Addr>().unwrap();
-                let b_ip: Ipv4Addr = b.ip.parse::<Ipv4Addr>().unwrap();
-                a_ip.partial_cmp(&b_ip).unwrap()
+                let a_ip: IpAddr = a.ip.parse::<IpAddr>().unwrap();
+                let b_ip: IpAddr = b.ip.parse::<IpAddr>().unwrap();
+                a_ip.cmp(&b_ip)
             });
         }
 
@@ -156,11 +156,7 @@ impl Ports {
                 if !self.ip_ports.is_empty() {
                     s_ip_len = self.ip_ports.len() - 1;
                 }
-                if index >= s_ip_len {
-                    0
-                } else {
-                    index + 1
-                }
+                if index >= s_ip_len { 0 } else { index + 1 }
             }
             None => 0,
         };
@@ -207,10 +203,7 @@ impl Ports {
         for ip in &self.ip_ports {
             let mut lines = Vec::new();
 
-            let mut ip_line_vec = vec![
-                "IP:    ".yellow(), 
-                ip.ip.clone().blue(),
-            ];
+            let mut ip_line_vec = vec!["IP:    ".yellow(), ip.ip.clone().blue()];
             if !ip.hostname.is_empty() {
                 ip_line_vec.push(" (".into());
                 ip_line_vec.push(ip.hostname.clone().cyan());
@@ -260,22 +253,28 @@ impl Ports {
         List::new(items)
             .block(
                 Block::default()
-                    .title_bottom(Line::from(vec![
-                        Span::styled("|", Style::default().fg(Color::Yellow)),
-                        Span::styled(
-                            "s",
-                            Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
-                        ),
-                        Span::styled("can selected", Style::default().fg(Color::Yellow)),
-                        Span::styled("|", Style::default().fg(Color::Yellow)),
-                    ]).right_aligned())
+                    .title_bottom(
+                        Line::from(vec![
+                            Span::styled("|", Style::default().fg(Color::Yellow)),
+                            Span::styled(
+                                "s",
+                                Style::default().add_modifier(Modifier::BOLD).fg(Color::Red),
+                            ),
+                            Span::styled("can selected", Style::default().fg(Color::Yellow)),
+                            Span::styled("|", Style::default().fg(Color::Yellow)),
+                        ])
+                        .right_aligned(),
+                    )
                     .title_top(Line::from("|Ports|").yellow().right_aligned())
-                    .title_bottom(Line::from(vec![
-                        Span::styled("|", Style::default().fg(Color::Yellow)),
-                        String::from(char::from_u32(0x25b2).unwrap_or('>')).red(),
-                        String::from(char::from_u32(0x25bc).unwrap_or('>')).red(),
-                        Span::styled("select|", Style::default().fg(Color::Yellow)),
-                    ]).right_aligned())
+                    .title_bottom(
+                        Line::from(vec![
+                            Span::styled("|", Style::default().fg(Color::Yellow)),
+                            String::from(char::from_u32(0x25b2).unwrap_or('>')).red(),
+                            String::from(char::from_u32(0x25bc).unwrap_or('>')).red(),
+                            Span::styled("select|", Style::default().fg(Color::Yellow)),
+                        ])
+                        .right_aligned(),
+                    )
                     .border_style(Style::default().fg(Color::Rgb(100, 100, 100)))
                     .borders(Borders::ALL)
                     .border_type(DEFAULT_BORDER_STYLE)
