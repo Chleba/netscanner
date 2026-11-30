@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use cidr::{IpCidr, Ipv4Cidr, Ipv6Cidr};
 use color_eyre::eyre::{Result, eyre};
-use dns_lookup::lookup_addr;
 use futures::future::{BoxFuture, join_all};
 use mac_oui::Oui;
 use pnet::datalink::{Channel, NetworkInterface};
@@ -71,12 +70,11 @@ pub fn vendor_for_mac(oui: &Oui, mac: &str) -> Option<String> {
         .map(|res| res.company_name.clone())
 }
 
-/// Reverse-DNS lookup without blocking the async runtime.
+/// Unified reverse hostname resolution without blocking the async runtime:
+/// system reverse DNS first, then an mDNS PTR fallback for IPv4 targets on a
+/// local interface's subnet (see [`crate::mdns`]). IPv6 targets stay DNS-only.
 pub async fn resolve_hostname(ip: IpAddr) -> Option<String> {
-    let host = tokio::task::spawn_blocking(move || lookup_addr(&ip).unwrap_or_default())
-        .await
-        .unwrap_or_default();
-    if host.is_empty() { None } else { Some(host) }
+    crate::mdns::resolve_hostname(ip).await
 }
 
 // ---------------------------------------------------------------------------

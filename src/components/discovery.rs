@@ -1,7 +1,6 @@
 use cidr::{IpCidr, Ipv6Cidr};
 use color_eyre::eyre::Result;
 use color_eyre::owo_colors::OwoColorize;
-use dns_lookup::lookup_addr;
 
 use pnet::datalink::NetworkInterface;
 use pnet::util::MacAddr;
@@ -604,15 +603,12 @@ impl Discovery {
     fn process_hostname_retry(&self, ip: String) {
         let tx = self.action_tx.as_ref().unwrap().clone();
 
-        // Spawn a delayed retry task for reverse DNS lookup.
-        // lookup_addr is a blocking syscall — run it on a dedicated thread.
+        // Spawn a delayed retry task for reverse DNS lookup. The resolver
+        // runs blocking syscalls on a dedicated thread internally.
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
             let hip: IpAddr = ip.parse().unwrap();
-            let host = tokio::task::spawn_blocking(move || lookup_addr(&hip).unwrap_or_default())
-                .await
-                .unwrap_or_default();
-            if !host.is_empty() {
+            if let Some(host) = resolve_hostname(hip).await {
                 let _ = tx.send(Action::HostnameUpdate(ip, host));
             }
         });
@@ -748,17 +744,14 @@ impl Discovery {
             self.start_arp_resolution(ip);
         }
 
-        // Do the initial DNS lookup asynchronously on a blocking thread.
-        // The IP is added immediately with empty hostname; the retry mechanism
-        // will fill it in ~3s later. This avoids blocking the event loop.
+        // Do the initial DNS lookup asynchronously. The IP is added
+        // immediately with empty hostname; the retry mechanism will fill it
+        // in ~3s later. This avoids blocking the event loop.
         let tx = self.action_tx.as_ref().unwrap().clone();
         let ip_clone = ip.to_string();
         tokio::spawn(async move {
             let hip: IpAddr = ip_clone.parse().unwrap();
-            let host = tokio::task::spawn_blocking(move || lookup_addr(&hip).unwrap_or_default())
-                .await
-                .unwrap_or_default();
-            if !host.is_empty() {
+            if let Some(host) = resolve_hostname(hip).await {
                 let _ = tx.send(Action::HostnameUpdate(ip_clone, host));
             }
         });
