@@ -166,6 +166,10 @@ where
 /// /0-/119 always use neighbor discovery in [`scan_hosts_v6`] instead.
 pub const V6_ENUM_MAX_PREFIX: u8 = 120;
 
+/// Raw scoped ping used for link-local/multicast targets ([`ping6::ping6`]);
+/// a type alias so offline tests can inject failures.
+type RawScopedPing = fn(u32, Ipv6Addr, Duration) -> std::io::Result<bool>;
+
 /// ICMPv6 ping-sweep an IPv6 CIDR range with bounded concurrency.
 ///
 /// Global/ULA/loopback targets go through a single shared `surge_ping`
@@ -183,12 +187,12 @@ pub async fn ping_sweep_v6<F>(
 where
     F: Fn(PingEvent) + Send + Sync + 'static,
 {
-    ping_sweep_v6_with(cidr, interface, timeout, on_event, ping6::ping6).await
+    let raw_ping: RawScopedPing = cfg_select! {
+        target_os = "linux" => ping6::ping6,
+        _ => |_, _, _| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+    };
+    ping_sweep_v6_with(cidr, interface, timeout, on_event, raw_ping).await
 }
-
-/// Raw scoped ping used for link-local/multicast targets ([`ping6::ping6`]);
-/// a type alias so offline tests can inject failures.
-type RawScopedPing = fn(u32, Ipv6Addr, Duration) -> std::io::Result<bool>;
 
 /// Like [`ping_sweep_v6`] with the raw scoped ping injectable for offline
 /// tests of the error propagation.
